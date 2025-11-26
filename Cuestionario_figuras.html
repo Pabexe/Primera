@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Cuestionario Áreas y Perímetros — 20 preguntas</title>
+<style>
+  :root{
+    --bg:#f7f8fb; --card:#fff; --accent:#2b6cb0; --success:#c8f7c5; --error:#f7c5c5;
+    --muted:#6b7280;
+  }
+  body{font-family:Inter,ui-sans-serif,system-ui,Arial,sans-serif;background:var(--bg);padding:24px;display:flex;justify-content:center;}
+  .container{width:880px;max-width:96%;background:var(--card);border-radius:8px;padding:22px;box-shadow:0 6px 20px rgba(20,20,40,0.08);}
+  h1{margin:0 0 8px;font-size:20px;}
+  .meta{color:var(--muted);margin-bottom:18px;}
+  .question-card{border:1px solid #e6e9ef;border-radius:8px;padding:18px;margin-bottom:12px;}
+  .question-title{font-weight:600;font-size:18px;margin-bottom:8px;}
+  .prompt{color:#111;margin-bottom:12px;}
+  .top-row{display:flex;gap:20px;align-items:flex-start;}
+  canvas{background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;}
+  .measures{font-size:14px;color:var(--muted);margin-top:8px;}
+  .options{margin-top:14px;display:flex;flex-direction:column;gap:10px;}
+  .option{display:flex;align-items:center;gap:12px;background:#fbfdff;border:1px solid #eef2ff;padding:12px;border-radius:8px;cursor:pointer;}
+  .option.disabled{opacity:0.7;cursor:default;}
+  input[type="radio"]{width:18px;height:18px;accent-color:var(--accent);}
+  .controls{display:flex;gap:8px;margin-top:14px;}
+  button{padding:10px 14px;border-radius:8px;border:0;background:var(--accent);color:white;font-weight:600;cursor:pointer;}
+  button.secondary{background:#edf2ff;color:var(--accent);border:1px solid #cfe0ff;}
+  .feedback{margin-top:12px;font-weight:600;}
+  .correct{background:var(--success) !important;border-color:transparent;}
+  .incorrect{background:var(--error) !important;border-color:transparent;}
+  .score{font-size:16px;margin-top:12px;}
+  .small{font-size:13px;color:var(--muted);}
+  footer{margin-top:18px;font-size:13px;color:var(--muted);}
+  @media (max-width:760px){ .top-row{flex-direction:column;align-items:center;} canvas{width:260px;height:180px;} }
+</style>
+</head>
+<body>
+<div class="container" id="app">
+  <h1>Cuestionario: Áreas y Perímetros</h1>
+  <div class="meta">20 preguntas — Figuras dibujadas — Selecciona A/B/C/D y presiona <b>Comprobar</b></div>
+
+  <div class="question-card" id="card">
+    <div class="question-title" id="qtitle">Pregunta 1:</div>
+
+    <div class="top-row">
+      <div>
+        <div class="prompt" id="prompt">Cargando...</div>
+        <div class="measures" id="measures"></div>
+      </div>
+      <canvas id="canvas" width="360" height="220"></canvas>
+    </div>
+
+    <form id="optionsForm" class="options" autocomplete="off"></form>
+
+    <div class="controls">
+      <button id="checkBtn">Comprobar</button>
+      <button class="secondary" id="nextBtn" style="background:#e6eefc;color:var(--accent);">Siguiente</button>
+      <div style="flex:1"></div>
+      <div class="small" id="progress">Pregunta 1 / 20</div>
+    </div>
+
+    <div class="feedback" id="feedback"></div>
+  </div>
+
+  <div class="score" id="finalScore" style="display:none;"></div>
+
+  <footer>Hecho por <span style="color:var(--accent)">EDUFIM</span> • Cada reinicio cambia los valores</footer>
+</div>
+
+<script>
+/* ---------- Helpers ---------- */
+function rndInt(min,max){ return Math.floor(Math.random()*(max-min+1))+min; }
+function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]] } return a; }
+function round2(v){ return Math.round((v + Number.EPSILON)*100)/100; }
+function fmt(v, unit){ return Number.isInteger(v) ? v + (unit?(' '+unit):'') : round2(v) + (unit?(' '+unit):''); }
+
+/* ---------- Drawing utilities ---------- */
+function clearCanvas(c,ctx){ ctx.clearRect(0,0,c.width,c.height); ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height); }
+function drawRect(ctx, x,y,w,h){ ctx.strokeStyle='#334155'; ctx.lineWidth=2; ctx.strokeRect(x,y,w,h); }
+function drawLine(ctx,x1,y1,x2,y2){ ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); }
+function drawText(ctx,txt,x,y,align='center'){ ctx.fillStyle='#1f2937'; ctx.font='14px Inter, Arial'; ctx.textAlign=align; ctx.fillText(txt,x,y); }
+
+/* ---------- Question generators ---------- */
+/* Each generator returns an object:
+   { prompt, measuresText, correct (number), unit, draw(canvas,ctx,scale), answerLabel }
+   correct is numeric value (area in cm² or perimeter in cm)
+*/
+
+function genRect(){ // área o perímetro rectángulo
+  const b = rndInt(5,18), h = rndInt(4,15);
+  const askArea = Math.random() < 0.6;
+  const area = b*h;
+  const per = 2*(b+h);
+  const correct = askArea ? area : per;
+  const unit = askArea ? 'cm²' : 'cm';
+  const prompt = askArea ? `Calcula el área del rectángulo.` : `Calcula el perímetro del rectángulo.`;
+  const measuresText = `Base = ${b} cm • Altura = ${h} cm`;
+  function draw(canvas,ctx){
+    clearCanvas(canvas,ctx);
+    const pad = 20;
+    const maxW = canvas.width - pad*2, maxH = canvas.height - pad*2;
+    const scale = Math.min(maxW / (b+2), maxH / (h+2));
+    const W = b*scale, H = h*scale;
+    const x = (canvas.width - W)/2, y = (canvas.height - H)/2;
+    ctx.strokeStyle='#0f172a'; ctx.lineWidth=2;
+    drawRect(ctx,x,y,W,H);
+    drawText(ctx,`${b} cm`, x+W/2, y-6);
+    ctx.save(); ctx.translate(x-6,y+H/2); ctx.rotate(-Math.PI/2);
+    drawText(ctx,`${h} cm`, 0, 0); ctx.restore();
+  }
+  return {prompt, measuresText, correct, unit, draw};
+}
+
+function genSquare(){
+  const s = rndInt(4,16);
+  const askArea = Math.random() < 0.6;
+  const area = s*s;
+  const per = 4*s;
+  const correct = askArea ? area : per;
+  const unit = askArea ? 'cm²' : 'cm';
+  const prompt = askArea ? `Calcula el área del cuadrado.` : `Calcula el perímetro del cuadrado.`;
+  const measuresText = `Lado = ${s} cm`;
+  function draw(canvas,ctx){
+    clearCanvas(canvas,ctx);
+    const pad=20, max = Math.min(canvas.width-2*pad, canvas.height-2*pad);
+    const size = Math.min(max, s*10);
+    const x=(canvas.width-size)/2, y=(canvas.height-size)/2;
+    ctx.strokeStyle='#0f172a'; ctx.lineWidth=2;
+    drawRect(ctx,x,y,size,size);
+    drawText(ctx,`${s} cm`, x+size/2, y-8);
+  }
+  return {prompt, measuresText, correct, unit, draw};
+}
+
+function genRightTriangle(){
+  const a = rndInt(4,15), b = rndInt(4,15);
+  const area = (a*b)/2;
+  const hyp = Math.hypot(a,b); // hypotenuse
+  const per = a + b + hyp;
+  const askArea = Math.random() < 0.6;
+  const correct = askArea ? area : per;
+  const unit = askArea ? 'cm²' : 'cm';
+  const prompt = askArea ? `Calcula el área del triángulo rectángulo.` : `Calcula el perímetro del triángulo rectángulo.`;
+  const measuresText = `Catetos: ${a} cm, ${b} cm`;
+  function draw(canvas,ctx){
+    clearCanvas(canvas,ctx);
+    const pad=20;
+    // scale according to bigger side
+    const maxW = canvas.width - pad*2, maxH = canvas.height - pad*2;
+    const scale = Math.min(maxW / (a+2), maxH / (b+2));
+    const W = a*scale, H = b*scale;
+    const x = (canvas.width - W)/2, y = (canvas.height - H)/2;
+    ctx.strokeStyle='#0f172a'; ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(x,y+H);
+    ctx.lineTo(x,y);
+    ctx.lineTo(x+W,y+H);
+    ctx.closePath();
+    ctx.stroke();
+    drawText(ctx,`${b} cm`, x-12, y+H/2, 'right');
+    drawText(ctx,`${a} cm`, x+W/2, y+H+16);
+  }
+  return {prompt, measuresText, correct, unit, draw};
+}
+
+function genCircle(){
+  const r = rndInt(3,12);
+  const area = Math.PI*r*r;
+  const per = 2*Math.PI*r;
+  const askArea = Math.random() < 0.6;
+  const correct = askArea ? area : per;
+  const unit = askArea ? 'cm²' : 'cm';
+  const prompt = askArea ? `Calcula el área del círculo.` : `Calcula la circunferencia (perímetro) del círculo.`;
+  const measuresText = `Radio = ${r} cm`;
+  function draw(canvas,ctx){
+    clearCanvas(canvas,ctx);
+    const cx = canvas.width/2, cy = canvas.height/2;
+    const maxR = Math.min(canvas.width,canvas.height)/2 - 30;
+    const drawR = Math.min(maxR, r*10);
+    ctx.beginPath(); ctx.arc(cx,cy,drawR,0,Math.PI*2); ctx.strokeStyle='#0f172a'; ctx.lineWidth=2; ctx.stroke();
+    drawText(ctx,`${r} cm`, cx, cy - drawR - 8);
+  }
+  return {prompt, measuresText, correct, unit, draw};
+}
+
+function genTrapezoid(){
+  const b1 = rndInt(8,20);
+  let b2 = rndInt(3, b1-2);
+  if (Math.random() < 0.5) { // ensure sometimes b2 > b1
+    b2 = rndInt(8,20);
+    if (b2 === b1) b2 = b1 - 3;
+  }
+  const h = rndInt(3,12);
+  // assume isosceles trapezoid
+  const area = ((b1 + b2) * h) / 2;
+  const side = Math.hypot(Math.abs(b1 - b2)/2, h);
+  const per = b1 + b2 + 2*side;
+  const askArea = Math.random() < 0.6;
+  const correct = askArea ? area : per;
+  const unit = askArea ? 'cm²' : 'cm';
+  const prompt = askArea ? `Calcula el área del trapecio isósceles.` : `Calcula el perímetro del trapecio isósceles.`;
+  const measuresText = `Bases = ${b1} cm y ${b2} cm • Altura = ${h} cm`;
+  function draw(canvas,ctx){
+    clearCanvas(canvas,ctx);
+    const pad=20;
+    const totalW = Math.max(b1,b2);
+    const scale = Math.min((canvas.width - pad*2)/(totalW+4), (canvas.height - pad*2)/(h+4));
+    const B1 = b1*scale, B2 = b2*scale, H = h*scale;
+    const x = (canvas.width - Math.max(B1,B2))/2;
+    const topX = canvas.width/2 - B2/2;
+    const bottomX = canvas.width/2 - B1/2;
+    const yTop = (canvas.height - H)/2;
+    const yBottom = yTop + H;
+    ctx.strokeStyle='#0f172a'; ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(topX, yTop);
+    ctx.lineTo(topX+B2, yTop);
+    ctx.lineTo(bottomX+B1, yBottom);
+    ctx.lineTo(bottomX, yBottom);
+    ctx.closePath(); ctx.stroke();
+    drawText(ctx,`${b2} cm`, topX + B2/2, yTop - 8);
+    ctx.save(); ctx.translate(bottomX - 8, yTop + H/2); ctx.rotate(-Math.PI/2);
+    drawText(ctx,`${h} cm`, 0, 0); ctx.restore();
+  }
+  return {prompt, measuresText, correct, unit, draw};
+}
+
+function genParallelogram(){
+  const base = rndInt(6,18);
+  const side = rndInt(4,16);
+  const height = rndInt(3,Math.min(14,side+2));
+  const area = base * height;
+  const per = 2*(base + side);
+  const askArea = Math.random() < 0.6;
+  const correct = askArea ? area : per;
+  const unit = askArea ? 'cm²' : 'cm';
+  const prompt = askArea ? `Calcula el área del paralelogramo.` : `Calcula el perímetro del paralelogramo.`;
+  const measuresText = `Base = ${base} cm • Lado = ${side} cm • Altura = ${height} cm`;
+  function draw(canvas,ctx){
+    clearCanvas(canvas,ctx);
+    const pad=20;
+    const scale = Math.min((canvas.width - pad*2)/(base+6), (canvas.height - pad*2)/(height+6));
+    const B = base*scale, H = height*scale, S = side*scale;
+    // draw a slanted parallelogram
+    const slant = Math.min(40, S/2);
+    const x = (canvas.width - B)/2;
+    const y = (canvas.height - H)/2;
+    ctx.strokeStyle='#0f172a'; ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(x+slant, y);
+    ctx.lineTo(x+slant+B, y);
+    ctx.lineTo(x+B, y+H);
+    ctx.lineTo(x, y+H);
+    ctx.closePath(); ctx.stroke();
+    drawText(ctx,`${base} cm`, x+slant + B/2, y-8);
+    ctx.save(); ctx.translate(x-8, y+H/2); ctx.rotate(-Math.PI/2);
+    drawText(ctx,`${height} cm`, 0, 0); ctx.restore();
+  }
+  return {prompt, measuresText, correct, unit, draw};
+}
+
+/* ---------- Option generation ---------- */
+function genOptions(correct){
+  // Create 3 distractors near the correct value.
+  // Use relative perturbations and avoid duplicates or negatives.
+  const opts = new Set();
+  opts.add(round2(correct));
+  const attemptsMax = 50;
+  let attempts = 0;
+  while(opts.size < 4 && attempts < attemptsMax){
+    attempts++;
+    const frac = (Math.random()*0.3) + 0.05; // 5% to 35%
+    const sign = Math.random() < 0.5 ? -1 : 1;
+    let distractor = correct * (1 + sign*frac);
+    // For small integers, use additive differences sometimes
+    if (Math.abs(correct) < 30 && Math.random() < 0.5){
+      distractor = correct + (rndInt(1,8) * (Math.random()<0.5?1:-1));
+    }
+    distractor = round2(distractor);
+    if (distractor <= 0) continue;
+    opts.add(distractor);
+  }
+  const arr = Array.from(opts).map(v => round2(v));
+  return shuffle(arr);
+}
+
+/* ---------- Main quiz flow ---------- */
+const TOTAL = 20;
+let qIndex = 0, score = 0;
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+const generators = [genRect, genSquare, genRightTriangle, genCircle, genTrapezoid, genParallelogram];
+
+let currentQuestion = null;
+let currentOptions = [];
+let currentCorrectValue = null;
+let currentUnit = '';
+
+function makeQuestion(){
+  // Choose a generator randomly
+  const gen = generators[Math.floor(Math.random()*generators.length)];
+  return gen();
+}
+
+function renderQuestion(){
+  const title = document.getElementById('qtitle');
+  const promptEl = document.getElementById('prompt');
+  const measuresEl = document.getElementById('measures');
+  const optionsForm = document.getElementById('optionsForm');
+  const feedback = document.getElementById('feedback');
+  title.textContent = `Pregunta ${qIndex+1}:`;
+  feedback.textContent = '';
+  optionsForm.innerHTML = '';
+
+  currentQuestion = makeQuestion();
+  currentCorrectValue = currentQuestion.correct;
+  currentUnit = currentQuestion.unit;
+  promptEl.textContent = currentQuestion.prompt;
+  measuresEl.textContent = currentQuestion.measuresText;
+
+  // draw
+  currentQuestion.draw(canvas, ctx);
+
+  // generate options
+  currentOptions = genOptions(currentCorrectValue);
+  // ensure one exact match present (round2)
+  if (!currentOptions.includes(round2(currentCorrectValue))){
+    currentOptions[0] = round2(currentCorrectValue);
+    currentOptions = shuffle(currentOptions);
+  }
+
+  // Build radio options with labels A-D
+  const letters = ['A','B','C','D'];
+  currentOptions.forEach((opt, idx) => {
+    const id = `opt${idx}`;
+    const wrapper = document.createElement('label');
+    wrapper.className = 'option';
+    wrapper.htmlFor = id;
+    wrapper.id = 'label-' + id;
+
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'choice';
+    input.value = opt;
+    input.id = id;
+
+    const span = document.createElement('div');
+    span.innerHTML = `<strong>${letters[idx]}.</strong>&nbsp;&nbsp; ${fmt(opt, currentUnit)}`;
+
+    wrapper.appendChild(input);
+    wrapper.appendChild(span);
+
+    wrapper.addEventListener('click', (e)=>{
+      if (document.getElementById('checkBtn').dataset.checked === 'true') return; // disabled after check
+      input.checked = true;
+      // highlight selected visually (simple)
+      const labels = document.querySelectorAll('.option');
+      labels.forEach(l=>l.classList.remove('selected'));
+      wrapper.classList.add('selected');
+    });
+
+    optionsForm.appendChild(wrapper);
+  });
+
+  // update progress
+  document.getElementById('progress').textContent = `Pregunta ${qIndex+1} / ${TOTAL}`;
+  // reset buttons
+  document.getElementById('checkBtn').disabled = false;
+  document.getElementById('checkBtn').dataset.checked = 'false';
+  document.getElementById('nextBtn').disabled = false;
+}
+
+function showFeedback(isCorrect, correctValue){
+  const feedback = document.getElementById('feedback');
+  if (isCorrect){
+    feedback.textContent = '✅ ¡Correcto!';
+    feedback.style.color = '#0f5132';
+  } else {
+    feedback.innerHTML = `❌ Incorrecto. Respuesta correcta: <strong>${fmt(round2(correctValue), currentUnit)}</strong>`;
+    feedback.style.color = '#6b1e1e';
+  }
+}
+
+document.getElementById('checkBtn').addEventListener('click', function(e){
+  e.preventDefault();
+  const checked = document.querySelector('input[name="choice"]:checked');
+  const btn = this;
+  if (!checked){
+    alert('Selecciona una opción antes de comprobar.');
+    return;
+  }
+  if (btn.dataset.checked === 'true') return; // ya comprobado
+
+  const val = round2(Number(checked.value));
+  const correctRounded = round2(currentCorrectValue);
+  const labelEl = checked.parentElement;
+  // mark correct/incorrect visually
+  const allLabels = document.querySelectorAll('.option');
+  allLabels.forEach(l => l.classList.add('disabled'));
+
+  if (Math.abs(val - correctRounded) < 1e-6){
+    // correcto
+    labelEl.classList.add('correct');
+    score++;
+    showFeedback(true, currentCorrectValue);
+  } else {
+    labelEl.classList.add('incorrect');
+    // find and mark the correct one
+    const inputs = document.querySelectorAll('input[name="choice"]');
+    inputs.forEach(inp=>{
+      if (Math.abs(round2(Number(inp.value)) - correctRounded) < 1e-6){
+        inp.parentElement.classList.add('correct');
+      }
+    });
+    showFeedback(false, currentCorrectValue);
+  }
+
+  btn.dataset.checked = 'true';
+  // don't disable next; user can go next
+});
+
+document.getElementById('nextBtn').addEventListener('click', function(e){
+  e.preventDefault();
+  // if last question, show final score
+  if (qIndex >= TOTAL - 1){
+    // show results
+    document.getElementById('card').style.display = 'none';
+    const final = document.getElementById('finalScore');
+    final.style.display = 'block';
+    final.innerHTML = `<strong>Resultado final:</strong> ${score} / ${TOTAL} puntos.<br><br>
+      <button id="restartBtn" style="padding:10px 14px;border-radius:8px;border:0;background:var(--accent);color:white;cursor:pointer;">Reiniciar test</button>`;
+    document.getElementById('restartBtn').addEventListener('click', ()=>{
+      // restart
+      qIndex = 0; score = 0;
+      document.getElementById('card').style.display = '';
+      final.style.display = 'none';
+      renderQuestion();
+    });
+    return;
+  }
+  qIndex++;
+  renderQuestion();
+});
+
+/* Initialize */
+renderQuestion();
+
+</script>
+</body>
+</html>
